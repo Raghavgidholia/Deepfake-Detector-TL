@@ -78,23 +78,31 @@ class FaceExtractor:
         return extracted
 
     def draw_bounding_boxes(
-        self, rgb_image: np.ndarray, detections: list[dict], label: str = "", is_fake: bool = False
+        self,
+        rgb_image: np.ndarray,
+        detections: list[dict],
+        label: str = "",
+        is_fake: bool = False,
     ) -> np.ndarray:
-        """Draws clean bounding boxes and labels onto a copy of the RGB image for UI display."""
         annotated = rgb_image.copy()
-        color = (239, 68, 68) if is_fake else (34, 197, 94)  # Red for Fake, Green for Real
+        color = (239, 68, 68) if is_fake else (34, 197, 94)
 
         for det in detections:
             x1, y1, x2, y2 = det["bbox"]
             cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 3)
             if label:
+                font = cv2.FONT_HERSHEY_SIMPLEX
+                scale = 0.6
+                thickness = 2
+                (tw, th), baseline = cv2.getTextSize(label, font, scale, thickness)
+                # Keep label horizontally inside image bounds
+                tx = min(max(0, x1), max(0, annotated.shape[1] - tw - 8))
+                ty = max(th + 8, y1 - 8)
+                # Solid background pill for crisp contrast
+                cv2.rectangle(
+                    annotated, (tx, ty - th - 6), (tx + tw + 8, ty + baseline), color, -1
+                )
                 cv2.putText(
-                    annotated,
-                    label,
-                    (x1, max(25, y1 - 10)),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.75,
-                    color,
-                    2,
+                    annotated, label, (tx + 4, ty - 2), font, scale, (255, 255, 255), thickness
                 )
         return annotated
