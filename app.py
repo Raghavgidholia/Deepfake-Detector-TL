@@ -1,4 +1,5 @@
 import os
+import json
 import tempfile
 import cv2
 import numpy as np
@@ -283,3 +284,21 @@ with tab_metrics:
         | **v2 (Tuned — Deployed)** | 10,000 | `8e-5` | **93.60%** | Smooth convergence, +14.1% gain |
         """
     )
+
+    st.markdown("### Quantitative Evaluation (Full Validation Set — 39,428 Images)")
+    eval_json_path = "models/evaluation_metrics.json"
+    if os.path.exists(eval_json_path):
+        with open(eval_json_path) as f:
+            eval_data = json.load(f)
+
+
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Validation Accuracy", f"{eval_data['accuracy'] * 100:.2f}%")
+        c2.metric("ROC-AUC Score", f"{eval_data['roc_auc']:.4f}")
+        c3.metric("Images Evaluated", f"{eval_data['samples_evaluated']:,}")
+
+    col_cm, col_roc = st.columns(2)
+    if os.path.exists("models/confusion_matrix.png"):
+        col_cm.image("models/confusion_matrix.png", caption="Confusion Matrix", use_container_width=True)
+    if os.path.exists("models/roc_curve.png"):
+        col_roc.image("models/roc_curve.png", caption="ROC Curve (Fake vs. Real)", use_container_width=True)

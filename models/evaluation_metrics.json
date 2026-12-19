@@ -1,0 +1,19 @@
+{
+  "samples_evaluated": 39428,
+  "accuracy": 0.908034899056508,
+  "roc_auc": 0.9742273992522683,
+  "confusion_matrix": [
+    [
+      16789,
+      2852
+    ],
+    [
+      774,
+      19013
+    ]
+  ],
+  "classes": [
+    "Fake",
+    "Real"
+  ]
+}
