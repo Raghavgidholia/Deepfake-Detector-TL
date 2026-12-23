@@ -1,18 +1,38 @@
 import os
+import urllib.request
 import torch
 import torch.nn as nn
 from PIL import Image
 from torchvision import transforms, models
+from src.utils import get_risk_tier
+
+TEMPERATURE = 0.9960  # Fitted on full 39,428-image validation set (ECE: 0.0171)
+
+MODEL_URL = (
+    "https://github.com/Raghavgidholia/Deepfake-Detector-TL/"
+    "releases/download/v1.0/best_deepfake_model.pth"
+)
+
+
+def ensure_model_weights(weights_path: str = "models/best_deepfake_model.pth") -> None:
+    """Download model weights from GitHub Releases if not present locally."""
+    if os.path.exists(weights_path):
+        return
+
+    parent_dir = os.path.dirname(weights_path)
+    if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
+
+    print(f"Downloading model weights to '{weights_path}'...")
+    urllib.request.urlretrieve(MODEL_URL, weights_path)
+    print("Download complete.")
 
 
 class DeepfakeDetector:
-    """Runs inference using the fine-tuned EfficientNet-B0 deepfake classifier."""
+    """Runs calibrated inference using the fine-tuned EfficientNet-B0 deepfake classifier."""
 
     def __init__(self, weights_path: str = "models/best_deepfake_model.pth"):
-        if not os.path.exists(weights_path):
-            raise FileNotFoundError(
-                f"Model weights not found at '{weights_path}'. Ensure Day 3 weights are saved in models/."
-            )
+        ensure_model_weights(weights_path)
 
         self.device = torch.device(
             "cuda"
@@ -55,12 +75,12 @@ class DeepfakeDetector:
         )
         return model
 
-    def predict_face(self, face_pil: Image.Image) -> dict:
+    def predict_face(self, face_pil: Image.Image, threshold: float = 0.50) -> dict:
         """
-        Runs inference on a single cropped PIL face image.
+        Runs calibrated inference on a single cropped PIL face image.
 
         Returns:
-            dict with keys: label, fake_prob, real_prob, confidence, risk_level, is_fake
+            dict with keys: label, is_fake, fake_prob, real_prob, confidence, risk_level
         """
         if face_pil.mode != "RGB":
             face_pil = face_pil.convert("RGB")
@@ -69,20 +89,15 @@ class DeepfakeDetector:
 
         with torch.no_grad():
             logits = self.model(input_tensor)
-            probs = torch.softmax(logits, dim=-1).squeeze(0).cpu().numpy()
+            probs = torch.softmax(logits / TEMPERATURE, dim=-1).squeeze(0).cpu().numpy()
 
         fake_prob = float(probs[self.fake_idx])
         real_prob = float(probs[self.real_idx])
-        is_fake = fake_prob >= 0.5
+        is_fake = fake_prob >= threshold
         label = "AI-Manipulated (Fake)" if is_fake else "Authentic (Real)"
         confidence = fake_prob if is_fake else real_prob
 
-        if fake_prob >= 0.75:
-            risk_level = "High Risk — Strong Manipulation Signals"
-        elif fake_prob >= 0.45:
-            risk_level = "Uncertain / Borderline — Manual Review Advised"
-        else:
-            risk_level = "Low Risk — Consistent with Authentic Media"
+        tier = get_risk_tier(fake_prob, threshold=threshold)
 
         return {
             "label": label,
@@ -90,11 +105,11 @@ class DeepfakeDetector:
             "fake_prob": round(fake_prob, 4),
             "real_prob": round(real_prob, 4),
             "confidence": round(confidence, 4),
-            "risk_level": risk_level,
+            "risk_level": tier["label"],
         }
 
-    def predict_batch(self, face_pils: list[Image.Image]) -> list[dict]:
-        """Batch inference for multiple faces or sampled video frames (much faster than a loop)."""
+    def predict_batch(self, face_pils: list[Image.Image], threshold: float = 0.50) -> list[dict]:
+        """Calibrated batch inference for multiple faces or sampled video frames."""
         if not face_pils:
             return []
 
@@ -104,21 +119,16 @@ class DeepfakeDetector:
 
         with torch.no_grad():
             logits = self.model(tensors)
-            probs = torch.softmax(logits, dim=-1).cpu().numpy()
+            probs = torch.softmax(logits / TEMPERATURE, dim=-1).cpu().numpy()
 
         results = []
         for prob_vec in probs:
             fake_prob = float(prob_vec[self.fake_idx])
             real_prob = float(prob_vec[self.real_idx])
-            is_fake = fake_prob >= 0.5
+            is_fake = fake_prob >= threshold
             confidence = fake_prob if is_fake else real_prob
 
-            if fake_prob >= 0.75:
-                risk_level = "High Risk — Strong Manipulation Signals"
-            elif fake_prob >= 0.45:
-                risk_level = "Uncertain / Borderline — Manual Review Advised"
-            else:
-                risk_level = "Low Risk — Consistent with Authentic Media"
+            tier = get_risk_tier(fake_prob, threshold=threshold)
 
             results.append({
                 "label": "AI-Manipulated (Fake)" if is_fake else "Authentic (Real)",
@@ -126,6 +136,6 @@ class DeepfakeDetector:
                 "fake_prob": round(fake_prob, 4),
                 "real_prob": round(real_prob, 4),
                 "confidence": round(confidence, 4),
-                "risk_level": risk_level,
+                "risk_level": tier["label"],
             })
         return results

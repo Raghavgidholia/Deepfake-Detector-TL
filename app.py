@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 from PIL import Image
+from src.utils import get_risk_tier
 
 from src.face_extractor import FaceExtractor
 from src.detector import DeepfakeDetector
@@ -302,3 +303,15 @@ with tab_metrics:
         col_cm.image("models/confusion_matrix.png", caption="Confusion Matrix", use_container_width=True)
     if os.path.exists("models/roc_curve.png"):
         col_roc.image("models/roc_curve.png", caption="ROC Curve (Fake vs. Real)", use_container_width=True)
+
+    if os.path.exists("models/reliability_diagram.png"):
+        st.markdown("### Probability Calibration (Temperature Scaling)")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Optimal Temperature (T)", "0.9960")
+        c2.metric("Raw ECE", "0.0172")
+        c3.metric("Calibrated ECE", "0.0171")
+        st.image(
+            "models/reliability_diagram.png",
+            caption="Reliability Diagram — Raw vs. Temperature-Scaled Softmax",
+            use_container_width=True,
+        )

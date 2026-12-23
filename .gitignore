@@ -36,3 +36,4 @@ dataset/
 Thumbs.db
 
 .agents/
+models/best_deepfake_model.pth
