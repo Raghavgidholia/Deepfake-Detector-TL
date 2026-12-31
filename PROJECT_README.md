@@ -1,43 +1,34 @@
 # Deepfake Forensic Detector
 
-A modular, explainable deepfake detection system built with **PyTorch**, **EfficientNet-B0 (Transfer Learning)**, **MediaPipe BlazeFace**, **Grad-CAM**, and **Streamlit**. Detects AI-manipulated faces across both **images** and **videos** with visual attention heatmaps and frame-by-frame temporal scoring.
+A production-grade web application for detecting AI-manipulated faces in **portrait images, group photos, and video clips**, built with **PyTorch**, **EfficientNet-B0**, **MediaPipe BlazeFace**, **Grad-CAM**, and **Streamlit**.
 
 ## Key Features
-- **Face Extraction (`src/face_extractor.py`):** MediaPipe BlazeFace detection with 25% margin padding, largest-face sorting, and clamped bounding-box labels.
-- **Fine-Tuned Classifier (`src/detector.py`):** Transfer learning on EfficientNet-B0 (first 5 blocks frozen, ~4.03M upper parameters fine-tuned) with automatic `CUDA` / `MPS` / `CPU` dispatch, batched inference, and calibrated risk tiers.
-- **Visual Explainability (`src/explainability.py`):** Pure PyTorch Grad-CAM targeting `model.features[-1]` to highlight exact facial regions driving each verdict.
-- **Video Analysis (`src/video_processor.py`):** Uniform keyframe sampling, batched multi-frame inference, weighted temporal aggregation (`70%` mean + `30%` top-3 peak frames), and peak-frame Grad-CAM.
-- **Forensic Web App (`app.py`):** Interactive Streamlit UI featuring **Image Analysis**, **Video Analysis** (timeline chart + peak frame), and **Model Training** tabs.
+- **Single & Multi-Face Batch Detection:** Automatically detects multiple faces in group photos with MediaPipe BlazeFace (25% margin) and runs batched inference with numbered bounding boxes (`#1`, `#2`, ...).
+- **Adjustable Sensitivity Slider:** Real-time **Fake Decision Threshold** slider (`0.10` – `0.90`) in the sidebar to balance recall vs. false positives on real-world photos.
+- **Grad-CAM Visual Explainability:** Highlights the facial regions (eyes, mouth, jawline, textures) that contributed most strongly to each prediction.
+- **No-Face Guardrail:** Gracefully warns users when no human face is detected instead of crashing.
+- **Video Forensic Analysis:** Samples keyframes, tracks frame-by-frame fake probability on a timeline chart, and surfaces the peak suspicious frame with Grad-CAM.
+- **Auto-Downloading Weights:** Model weights (`best_deepfake_model.pth`) are hosted via GitHub Releases and fetched automatically on startup via `ensure_model_weights()`.
 
-## Iterative Training Results
-Fine-tuned on a balanced subset of Kaggle's `manjilkarki/deepfake-and-real-images` dataset (`Fake` vs. `Real`).
+## Iterative Model Performance
+Fine-tuned on a balanced subset of `manjilkarki/deepfake-and-real-images` (`10,000` training images across `Fake` and `Real` classes).
 
-| Experiment | Train Images | Learning Rate | Best Val Accuracy | Notes |
+| Experiment | Train Samples | Learning Rate | Best Val Accuracy | Notes |
 | :--- | :---: | :---: | :---: | :--- |
 | **v1 (Baseline)** | 5,000 | `3e-4` | **79.50%** | Overfit rapidly after Epoch 1 |
-| **v2 (Tuned — Deployed)** | 10,000 | `8e-5` | **93.60%** | Smooth convergence (+14.1% gain) |
+| **v2 (Tuned)** | 10,000 | `8e-5` | **93.60%** | Smooth convergence, +14.1% gain |
+| **v3 (Robust — Deployed)** | 10,000 | `3e-5` | **94.05%** | Fine-tuned from v2 with random JPEG compression, Gaussian blur, color jitter & random crop; reduced smartphone false positives |
 
-![Training Curves](models/training_curves.png)
+### Full Validation Set Evaluation (39,428 images — v2 Baseline Calibration)
+- **Overall Validation Accuracy:** `90.80%`
+- **Probability Calibration (Temperature Scaling):** Optimal $T = 0.9960$ (ECE `0.0172` → `0.0171`)
+- Artifacts saved in `models/`: `confusion_matrix.png`, `roc_curve.png`, `reliability_diagram.png`, `evaluation_metrics.json`, `training_curves.png`.
 
-## Explainability Sample (Grad-CAM)
-![Grad-CAM Example](assets/test_gradcam.jpg)
-
-## Project Structure
-```text
-Deepfake-Detector-TL/
-├── app.py                     # Streamlit forensic web app
-├── train.py                   # EfficientNet-B0 transfer learning pipeline
-├── requirements.txt           # Deployment dependencies (headless OpenCV)
-├── assets/
-│   ├── blaze_face_short_range.tflite
-│   ├── sample_face.jpg
-│   └── test_gradcam.jpg
-├── models/
-│   ├── best_deepfake_model.pth
-│   ├── training_curves.png
-│   └── training_history.json
-└── src/
-    ├── face_extractor.py      # MediaPipe BlazeFace cropping & annotation
-    ├── detector.py            # DeepfakeDetector inference engine
-    ├── explainability.py      # Grad-CAM heatmap generator
-    └── video_processor.py     # Keyframe sampling & temporal aggregation
+## Local Setup & Usage
+```bash
+git clone [https://github.com/](https://github.com/)<your-username>/Deepfake-Detector-TL.git
+cd Deepfake-Detector-TL
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+python -m streamlit run app.py
