@@ -1,23 +1,43 @@
+import io
 import os
 import time
 import json
 import copy
+import random
 import argparse
 import torch
 import torch.nn as nn
 import torch.optim as optim
+from PIL import Image
 from torch.utils.data import DataLoader, Subset
 from torchvision import datasets, transforms, models
 import matplotlib.pyplot as plt
 
 
+class RandomJPEGCompression:
+    """Applies random in-memory JPEG compression to simulate phone/social media photos."""
+    def __init__(self, quality_range=(40, 95), p=0.5):
+        self.quality_range = quality_range
+        self.p = p
+
+    def __call__(self, img: Image.Image) -> Image.Image:
+        if random.random() < self.p:
+            quality = random.randint(*self.quality_range)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=quality)
+            buf.seek(0)
+            return Image.open(buf).convert("RGB")
+        return img
+
+
 def get_dataloaders(data_dir: str, batch_size: int = 32, max_samples_per_class: int | None = None):
-    """Creates PyTorch DataLoaders with deepfake-resilient augmentations."""
     train_transforms = transforms.Compose([
-        transforms.Resize((224, 224)),
+        transforms.RandomResizedCrop(224, scale=(0.80, 1.0), ratio=(0.90, 1.10)),
         transforms.RandomHorizontalFlip(p=0.5),
-        transforms.ColorJitter(brightness=0.15, contrast=0.15, saturation=0.1),
         transforms.RandomRotation(degrees=10),
+        transforms.ColorJitter(brightness=0.25, contrast=0.25, saturation=0.20, hue=0.05),
+        transforms.RandomApply([transforms.GaussianBlur(kernel_size=3, sigma=(0.1, 1.5))], p=0.35),
+        RandomJPEGCompression(quality_range=(40, 95), p=0.5),
         transforms.ToTensor(),
         transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
     ])
@@ -31,7 +51,6 @@ def get_dataloaders(data_dir: str, batch_size: int = 32, max_samples_per_class: 
     train_dataset = datasets.ImageFolder(os.path.join(data_dir, "Train"), transform=train_transforms)
     val_dataset = datasets.ImageFolder(os.path.join(data_dir, "Validation"), transform=val_transforms)
 
-    # Optional balanced subsampling for fast iteration on Colab
     if max_samples_per_class:
         train_dataset = _subsample_balanced(train_dataset, max_samples_per_class)
         val_dataset = _subsample_balanced(val_dataset, max(200, max_samples_per_class // 5))
@@ -55,12 +74,10 @@ def _subsample_balanced(dataset: datasets.ImageFolder, per_class: int) -> Subset
 
 
 def build_model(num_classes: int = 2, freeze_early_layers: bool = True) -> nn.Module:
-    """Builds a fine-tuned EfficientNet-B0 classifier for Real vs. Deepfake detection."""
     weights = models.EfficientNet_B0_Weights.DEFAULT
     model = models.efficientnet_b0(weights=weights)
 
     if freeze_early_layers:
-        # Freeze first 5 feature blocks; fine-tune deeper semantic + artifact layers
         for param in model.features[:5].parameters():
             param.requires_grad = False
 
@@ -75,7 +92,15 @@ def build_model(num_classes: int = 2, freeze_early_layers: bool = True) -> nn.Mo
     return model
 
 
-def train_model(data_dir: str, output_dir: str = "models", epochs: int = 8, batch_size: int = 32, lr: float = 3e-4, max_samples: int | None = 2000):
+def train_model(
+    data_dir: str,
+    output_dir: str = "models",
+    epochs: int = 4,
+    batch_size: int = 32,
+    lr: float = 3e-5,
+    max_samples: int | None = 5000,
+    resume_from: str | None = None,
+):
     os.makedirs(output_dir, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu"))
     print(f"Training on device: {device}")
@@ -84,6 +109,11 @@ def train_model(data_dir: str, output_dir: str = "models", epochs: int = 8, batc
     print(f"Class mapping: { {name: i for i, name in enumerate(class_names)} }")
 
     model = build_model(num_classes=len(class_names)).to(device)
+    if resume_from and os.path.exists(resume_from):
+        checkpoint = torch.load(resume_from, map_location=device)
+        model.load_state_dict(checkpoint["model_state_dict"])
+        print(f"Resumed weights from {resume_from} (prev val_acc: {checkpoint.get('val_acc', 0.0):.4f})")
+
     criterion = nn.CrossEntropyLoss(label_smoothing=0.05)
     optimizer = optim.AdamW(filter(lambda p: p.requires_grad, model.parameters()), lr=lr, weight_decay=1e-4)
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
@@ -140,7 +170,6 @@ def train_model(data_dir: str, output_dir: str = "models", epochs: int = 8, batc
     elapsed = time.time() - start_time
     print(f"\nTraining complete in {elapsed // 60:.0f}m {elapsed % 60:.0f}s | Best Val Acc: {best_acc:.4f}")
 
-    # Save training history & curves for documentation
     with open(os.path.join(output_dir, "training_history.json"), "w") as f:
         json.dump(history, f, indent=2)
 
@@ -169,13 +198,14 @@ def _plot_curves(history: dict, save_path: str):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Fine-tune EfficientNet-B0 for Deepfake Detection")
-    parser.add_argument("--data_dir", type=str, default="datasets/Dataset", help="Path to Dataset with Train/Validation folders")
-    parser.add_argument("--output_dir", type=str, default="models", help="Directory to save model weights and plots")
-    parser.add_argument("--epochs", type=int, default=8)
+    parser = argparse.ArgumentParser(description="Fine-tune EfficientNet-B0 for Deepfake Detection (v3)")
+    parser.add_argument("--data_dir", type=str, default="datasets/Dataset")
+    parser.add_argument("--output_dir", type=str, default="models")
+    parser.add_argument("--epochs", type=int, default=4)
     parser.add_argument("--batch_size", type=int, default=32)
-    parser.add_argument("--lr", type=float, default=3e-4)
-    parser.add_argument("--max_samples", type=int, default=2000, help="Max samples per class (set 0 for full dataset)")
+    parser.add_argument("--lr", type=float, default=3e-5)
+    parser.add_argument("--max_samples", type=int, default=5000, help="Max samples per class (set 0 for full dataset)")
+    parser.add_argument("--resume_from", type=str, default=None, help="Path to v2 checkpoint to fine-tune from")
     args = parser.parse_args()
 
     train_model(
@@ -185,4 +215,5 @@ if __name__ == "__main__":
         batch_size=args.batch_size,
         lr=args.lr,
         max_samples=args.max_samples if args.max_samples > 0 else None,
+        resume_from=args.resume_from,
     )
