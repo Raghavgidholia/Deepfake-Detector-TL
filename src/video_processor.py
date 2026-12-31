@@ -18,9 +18,21 @@ class VideoProcessor:
         self.detector = detector
         self.explainer = explainer
 
-    def analyze_video(self, video_path: str, max_frames: int = 16) -> dict:
+    def analyze_video(
+        self,
+        video_path: str,
+        max_frames: int = 16,
+        threshold: float = 0.5,
+        min_face_confidence: float = 0.70,
+    ) -> dict:
         """
         Analyzes a video file across evenly spaced keyframes.
+
+        Args:
+            video_path: Path to the uploaded video file
+            max_frames: Maximum number of evenly spaced frames to sample
+            threshold: Fake decision threshold (default 0.5)
+            min_face_confidence: Minimum BlazeFace confidence to filter blurry/side-profile frames
 
         Returns:
             dict containing overall verdict, aggregated probabilities, per-frame timeline data,
@@ -54,8 +66,11 @@ class VideoProcessor:
             if not faces:
                 continue
 
-            # Take primary (largest) face in frame
+            # Take primary (largest) face in frame and skip low-confidence/blurry detections
             primary_face = faces[0]
+            if primary_face["confidence"] < min_face_confidence:
+                continue
+
             timestamp_sec = round(float(frame_idx) / fps, 2)
             sampled_records.append({
                 "frame_idx": int(frame_idx),
@@ -70,7 +85,7 @@ class VideoProcessor:
 
         if not sampled_records:
             return {
-                "error": "No human faces detected across sampled video frames.",
+                "error": "No clear human faces detected across sampled video frames.",
                 "frames_sampled": int(num_to_sample),
                 "faces_detected": 0,
             }
@@ -94,24 +109,14 @@ class VideoProcessor:
                 "bbox": rec["bbox"],
             })
 
-        # Temporal aggregation: blend overall mean with top-3 peak artifact frames
-        sorted_probs = sorted(fake_probs, reverse=True)
-        top_k = sorted_probs[: min(3, len(sorted_probs))]
-        mean_fake = float(np.mean(fake_probs))
-        peak_mean_fake = float(np.mean(top_k))
-        agg_fake_prob = round(0.7 * mean_fake + 0.3 * peak_mean_fake, 4)
+        # Temporal aggregation: median is robust against single-frame blur/compression spikes
+        agg_fake_prob = round(float(np.median(fake_probs)), 4)
         agg_real_prob = round(1.0 - agg_fake_prob, 4)
 
-        is_fake = agg_fake_prob >= 0.5
+        is_fake = agg_fake_prob >= threshold
         verdict = "AI-Manipulated (Fake)" if is_fake else "Authentic (Real)"
         confidence = agg_fake_prob if is_fake else agg_real_prob
-
-        if agg_fake_prob >= 0.75:
-            risk_level = "High Risk — Strong Manipulation Signals"
-        elif agg_fake_prob >= 0.45:
-            risk_level = "Uncertain / Borderline — Manual Review Advised"
-        else:
-            risk_level = "Low Risk — Consistent with Authentic Media"
+        risk_level = get_risk_tier(agg_fake_prob)
 
         # Generate Grad-CAM heatmap on the frame with highest fake probability
         peak_entry = max(timeline, key=lambda item: item["fake_prob"])
