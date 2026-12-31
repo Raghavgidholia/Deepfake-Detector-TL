@@ -1,4 +1,14 @@
 libgl1
+libgl1-mesa-dri
 libegl1
 libgles2
+libglx0
 libglib2.0-0
+libsm6
+libxext6
+libxrender1
+libx11-6
+libgomp1
+libxcb1
+libgtk-3-0
+ffmpeg
